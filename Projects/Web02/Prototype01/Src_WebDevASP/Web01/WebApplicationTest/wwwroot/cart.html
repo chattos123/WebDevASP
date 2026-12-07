@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cart - NatureCure Store</title>
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-page="cart">
+  <div id="site-header"></div>
+  <div class="container section">
+    <h2>Your cart</h2>
+    <div id="msg"></div>
+    <div id="cart"></div>
+  </div>
+  <div id="site-footer"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    renderLayout('cart');
+    if (!Store.token) location.href = '/login.html?next=/cart.html';
+
+    async function load() {
+      const c = await api('/cart');
+      const box = document.getElementById('cart');
+      if (!c.items.length) { box.innerHTML = '<p class="muted">Your cart is empty. <a href="/products.html">Continue shopping</a></p>'; return; }
+      box.innerHTML = `<div class="table-wrap"><table>
+        <tr><th>Product</th><th>Price</th><th>Qty</th><th>Total</th><th></th></tr>
+        ${c.items.map(i => `<tr>
+          <td>${esc(i.name)}</td><td>${money(i.price)}</td>
+          <td><input type="number" min="1" max="${i.stock}" value="${i.quantity}" style="width:70px" onchange="setQty(${i.id}, this.value)"></td>
+          <td>${money(i.lineTotal)}</td>
+          <td><button class="btn danger small" onclick="removeItem(${i.id})">Remove</button></td></tr>`).join('')}
+        </table></div>
+        <h3 style="text-align:right">Total: ${money(c.total)}</h3>
+        <p style="text-align:right"><a class="btn" href="/checkout.html">Proceed to checkout</a></p>`;
+    }
+    async function setQty(id, q) {
+      try { await api('/cart/' + id, { method: 'PUT', body: { productId: 0, quantity: parseInt(q) } }); }
+      catch (e) { showMsg(document.getElementById('msg'), e.message); }
+      await load(); renderLayout('cart');
+    }
+    async function removeItem(id) { await api('/cart/' + id, { method: 'DELETE' }); await load(); renderLayout('cart'); }
+    load().catch(e => showMsg(document.getElementById('msg'), e.message));
+  </script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout - NatureCure Store</title>
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-page="cart">
+  <div id="site-header"></div>
+  <div class="container">
+    <div class="form-card" style="max-width:600px">
+      <h2>Checkout</h2>
+      <div id="msg"></div>
+      <div id="summary" class="muted"></div>
+      <form id="form">
+        <label>Full name</label><input id="name" required>
+        <label>Phone</label><input id="phone" required>
+        <label>Address</label><textarea id="address" rows="3" required></textarea>
+        <label>Pincode</label><input id="pincode" required>
+        <label>Coupon code (optional)</label><input id="coupon" placeholder="e.g. WELCOME10">
+        <label>Payment method</label>
+        <select id="payment">
+          <option value="COD">Cash on delivery</option>
+          <option value="ONLINE">Online payment</option>
+        </select>
+        <p><button class="btn" type="submit" id="submitBtn">Place order</button></p>
+      </form>
+    </div>
+  </div>
+  <div id="site-footer"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    renderLayout('cart');
+    if (!Store.token) location.href = '/login.html?next=/checkout.html';
+    else {
+      document.getElementById('name').value = Store.user?.fullName || '';
+      api('/cart').then(c => {
+        document.getElementById('summary').innerHTML =
+          c.items.map(i => `${esc(i.name)} × ${i.quantity}`).join('<br>') + `<br><strong>Total: ${money(c.total)}</strong>`;
+      });
+    }
+
+    document.getElementById('form').onsubmit = async e => {
+      e.preventDefault();
+      const msgEl = document.getElementById('msg');
+      const btn = document.getElementById('submitBtn');
+      btn.disabled = true;
+      try {
+        // UC-08 step 4: System creates the order in PendingPayment status and
+        // reserves stock (Transaction 1: short ACID lock sorted by ProductId).
+        const o = await api('/orders/checkout', { method: 'POST', body: {
+          name: name.value, phone: phone.value, address: address.value,
+          pincode: pincode.value, paymentMethod: payment.value,
+          couponCode: coupon.value || null } });
+
+        if (payment.value === 'ONLINE') {
+          // UC-09: authorize + confirm payment, using the order's own guid as
+          // the idempotency key (safe to resend on double-click/retry).
+          await api('/orders/pay', { method: 'POST', body: {
+            orderId: o.id, idempotencyKey: o.orderGuid } });
+        }
+
+        location.href = '/orders.html?placed=' + o.id;
+      } catch (err) {
+        showMsg(msgEl, err.message);
+        btn.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

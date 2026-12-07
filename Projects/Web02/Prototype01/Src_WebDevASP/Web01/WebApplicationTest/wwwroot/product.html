@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product - NatureCure Store</title>
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-page="products">
+  <div id="site-header"></div>
+  <div class="container">
+    <div id="detail" class="two-col"></div>
+  </div>
+  <div id="site-footer"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    renderLayout('products');
+    const id = new URLSearchParams(location.search).get('id');
+    api('/products/' + id).then(p => {
+      document.title = p.name + ' - NatureCure Store';
+      document.getElementById('detail').innerHTML = `
+        <div class="panel"><img src="${esc(p.imageUrl || '/img/juice.svg')}" alt="${esc(p.name)}"></div>
+        <div>
+          <span class="tag">${esc(p.category)}</span>
+          <h1>${esc(p.name)}</h1>
+          <div class="price" style="font-size:1.5rem">${money(p.price)}</div>
+          <p>${esc(p.description)}</p>
+          ${p.ingredients ? `<p><strong>Ingredients:</strong> ${esc(p.ingredients)}</p>` : ''}
+          ${p.usage ? `<p><strong>Suggested use:</strong> ${esc(p.usage)}</p>` : ''}
+          ${p.stock > 0 ? `<p class="muted">${p.stock} in stock</p>
+            <div class="row" style="max-width:260px">
+              <input id="qty" type="number" min="1" max="${p.stock}" value="1">
+              <button class="btn" onclick="addToCart(${p.id}, parseInt(document.getElementById('qty').value)||1)">Add to cart</button>
+            </div>` : '<p class="out">Out of stock</p>'}
+        </div>`;
+    }).catch(() => { document.getElementById('detail').innerHTML = '<p>Product not found. <a href="/products.html">Back to shop</a></p>'; });
+  </script>
+</body>
+</html>

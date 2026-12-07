@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin - NatureCure Store</title>
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-page="admin">
+  <div id="site-header"></div>
+  <div class="container section">
+    <h2>Admin dashboard</h2>
+    <div id="msg"></div>
+
+    <div class="panel" id="summaryPanel"></div>
+
+    <div class="panel">
+      <h3 id="formTitle">Add product</h3>
+      <form id="pform">
+        <input type="hidden" id="pid">
+        <div class="row">
+          <div><label>SKU</label><input id="psku" required></div>
+          <div><label>Name</label><input id="pname" required></div>
+          <div><label>Category</label><select id="pcat"></select></div>
+        </div>
+        <label>Description</label><textarea id="pdesc" rows="2"></textarea>
+        <div class="row">
+          <div><label>Ingredients</label><input id="ping"></div>
+          <div><label>Suggested use</label><input id="puse"></div>
+        </div>
+        <div class="row">
+          <div><label>Price (₹)</label><input id="pprice" type="number" min="0" step="0.01" required></div>
+          <div><label>Stock</label><input id="pstock" type="number" min="0" required></div>
+          <div><label>Image URL</label><input id="pimg" placeholder="/img/juice.svg"></div>
+          <div><label>Active</label><select id="pactive"><option value="true">Yes</option><option value="false">No</option></select></div>
+        </div>
+        <p><button class="btn" type="submit">Save product</button>
+           <button class="btn secondary" type="button" onclick="resetForm()">Clear</button></p>
+      </form>
+    </div>
+
+    <h3 style="margin-top:28px">Products</h3>
+    <div class="table-wrap"><table id="ptable"></table></div>
+
+    <h3 style="margin-top:28px">Orders</h3>
+    <div class="table-wrap"><table id="otable"></table></div>
+
+    <h3 style="margin-top:28px">Coupons</h3>
+    <div class="panel">
+      <form id="cform">
+        <div class="row">
+          <div><label>Code</label><input id="ccode" required></div>
+          <div><label>Discount value</label><input id="cval" type="number" min="0" step="0.01" required></div>
+          <div><label>Type</label><select id="cpercent"><option value="true">Percent</option><option value="false">Flat</option></select></div>
+          <div><label>Reusable</label><select id="creuse"><option value="false">No</option><option value="true">Yes</option></select></div>
+        </div>
+        <p><button class="btn" type="submit">Add coupon</button></p>
+      </form>
+      <div class="table-wrap"><table id="coupontable"></table></div>
+    </div>
+  </div>
+  <div id="site-footer"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    renderLayout('admin');
+    if (!Store.user || Store.user.role !== 'Admin') location.href = '/login.html?next=/admin.html';
+    const msg = document.getElementById('msg');
+    let products = [];
+    // Order lifecycle: PendingPayment -> Confirmed -> Packed -> Shipped -> Delivered; Cancelled/Refunded branches.
+    const statuses = ['PendingPayment', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled', 'Refunded'];
+
+    async function loadAll() {
+      const summary = await api('/admin/reports/summary');
+      document.getElementById('summaryPanel').innerHTML = `
+        <h3>Dashboard</h3>
+        <div class="row">
+          <div><strong>${summary.totalOrders}</strong><br><span class="muted">Total orders</span></div>
+          <div><strong>${money(summary.totalRevenue)}</strong><br><span class="muted">Revenue (confirmed+)</span></div>
+          <div><strong>${summary.pendingPayment}</strong><br><span class="muted">Pending payment</span></div>
+          <div><strong>${summary.cancelled}</strong><br><span class="muted">Cancelled</span></div>
+          <div><strong>${summary.totalUsers}</strong><br><span class="muted">Users</span></div>
+          <div><strong>${summary.totalProducts}</strong><br><span class="muted">Active products</span></div>
+        </div>
+        ${summary.lowStock.length ? `<p class="msg error">Low stock: ${summary.lowStock.map(p => esc(p.name) + ' (' + p.stock + ')').join(', ')}</p>` : ''}`;
+
+      const cats = await api('/products/categories');
+      document.getElementById('pcat').innerHTML = cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+      products = await api('/products/admin/all');
+      document.getElementById('ptable').innerHTML = '<tr><th>ID</th><th>SKU</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Active</th><th></th></tr>' +
+        products.map(p => `<tr><td>${p.id}</td><td>${esc(p.sku)}</td><td>${esc(p.name)}</td><td>${esc(p.category)}</td><td>${money(p.price)}</td><td>${p.stock}</td><td>${p.isActive ? 'Yes' : 'No'}</td>
+          <td><button class="btn secondary small" onclick="editP(${p.id})">Edit</button>
+              <button class="btn danger small" onclick="delP(${p.id})">Deactivate</button></td></tr>`).join('');
+
+      const orders = await api('/orders/admin/all');
+      document.getElementById('otable').innerHTML = '<tr><th>#</th><th>Customer</th><th>Ship to</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr>' +
+        orders.map(o => `<tr><td>${o.id}</td><td>${esc(o.customer)}<br><span class="muted">${esc(o.email)}</span></td>
+          <td>${esc(o.shipName)}, ${esc(o.shipPhone)}<br>${esc(o.shipAddress)} - ${esc(o.shipPincode)}</td>
+          <td>${o.items.map(i => esc(i.productName) + ' × ' + i.quantity).join('<br>')}</td>
+          <td>${money(o.total)}</td><td>${esc(o.paymentMethod)}</td>
+          <td><span class="status ${esc(o.status)}">${esc(o.status)}</span></td>
+          <td>${orderActions(o)}</td></tr>`).join('');
+
+      const coupons = await api('/admin/coupons');
+      document.getElementById('coupontable').innerHTML = '<tr><th>Code</th><th>Value</th><th>Type</th><th>Reusable</th><th>Active</th><th>Valid To</th></tr>' +
+        coupons.map(c => `<tr><td>${esc(c.code)}</td><td>${c.discountValue}</td><td>${c.isPercent ? '%' : 'Flat'}</td>
+          <td>${c.reusable ? 'Yes' : 'No'}</td><td>${c.isActive ? 'Yes' : 'No'}</td><td>${new Date(c.validTo).toLocaleDateString()}</td></tr>`).join('');
+    }
+
+    function orderActions(o) {
+      const b = (label, fn) => `<button class="btn secondary small" onclick="${fn}(${o.id})">${label}</button>`;
+      switch (o.status) {
+        case 'Confirmed': return b('Pack', 'packOrder');
+        case 'Packed': return b('Ship', 'shipOrder');
+        case 'Shipped': return b('Deliver', 'deliverOrder');
+        case 'Delivered': return b('Refund', 'refundOrder');
+        default: return '';
+      }
+    }
+    async function packOrder(id) { try { await api('/orders/' + id + '/pack', { method: 'POST' }); await loadAll(); } catch (e) { showMsg(msg, e.message); } }
+    async function shipOrder(id) {
+      const tracking = prompt('Tracking number (optional):') || null;
+      try { await api('/orders/' + id + '/ship', { method: 'POST', body: { carrier: 'Generic', trackingNumber: tracking } }); await loadAll(); }
+      catch (e) { showMsg(msg, e.message); }
+    }
+    async function deliverOrder(id) { try { await api('/orders/' + id + '/deliver', { method: 'POST' }); await loadAll(); } catch (e) { showMsg(msg, e.message); } }
+    async function refundOrder(id) { try { await api('/orders/' + id + '/refund', { method: 'POST' }); await loadAll(); } catch (e) { showMsg(msg, e.message); } }
+
+    function editP(id) {
+      const p = products.find(x => x.id === id);
+      pid.value = p.id; psku.value = p.sku; pname.value = p.name; pcat.value = p.categoryId; pdesc.value = p.description || '';
+      ping.value = p.ingredients || ''; puse.value = p.usage || ''; pprice.value = p.price; pstock.value = p.stock;
+      pimg.value = p.imageUrl || ''; pactive.value = String(p.isActive);
+      document.getElementById('formTitle').textContent = 'Edit product #' + id;
+      window.scrollTo(0, 0);
+    }
+    function resetForm() { document.getElementById('pform').reset(); pid.value = ''; document.getElementById('formTitle').textContent = 'Add product'; }
+
+    document.getElementById('pform').onsubmit = async e => {
+      e.preventDefault();
+      const body = { sku: psku.value, name: pname.value, description: pdesc.value, usage: puse.value || null, ingredients: ping.value || null,
+        price: parseFloat(pprice.value), stock: parseInt(pstock.value), imageUrl: pimg.value || null,
+        categoryId: parseInt(pcat.value), isActive: pactive.value === 'true' };
+      try {
+        if (pid.value) await api('/products/' + pid.value, { method: 'PUT', body });
+        else await api('/products', { method: 'POST', body });
+        showMsg(msg, 'Saved.', true); resetForm(); await loadAll();
+      } catch (err) { showMsg(msg, err.message); }
+    };
+    async function delP(id) {
+      if (!confirm('Deactivate this product?')) return;
+      try { await api('/products/' + id, { method: 'DELETE' }); await loadAll(); } catch (err) { showMsg(msg, err.message); }
+    }
+
+    document.getElementById('cform').onsubmit = async e => {
+      e.preventDefault();
+      const body = {
+        code: ccode.value, discountValue: parseFloat(cval.value), isPercent: cpercent.value === 'true',
+        validFrom: new Date().toISOString(), validTo: new Date(Date.now() + 365 * 86400000).toISOString(),
+        reusable: creuse.value === 'true', isActive: true
+      };
+      try { await api('/admin/coupons', { method: 'POST', body }); document.getElementById('cform').reset(); await loadAll(); }
+      catch (err) { showMsg(msg, err.message); }
+    };
+
+    loadAll().catch(err => showMsg(msg, err.message));
+  </script>
+</body>
+</html>

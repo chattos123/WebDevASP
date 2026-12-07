@@ -1,0 +1,209 @@
+NFR Architecture Review
+Performance
+
+Requirements:
+
+Catalog < 500ms
+Search < 800ms
+80% cache hit ratio
+
+API design includes:
+
+Cache-aside
+Product caching
+Category caching
+Cache invalidation
+Coalesced misses
+
+Assessment
+
+✅ Strong alignment
+
+Missing
+
+I do not see evidence of:
+
+cache metrics
+performance dashboards
+p95 latency measurements
+
+These are required for NFR verification.
+
+
+Scalability
+
+Requirements:
+
+Stateless web tier
+Redis support
+Horizontal scale
+
+API roadmap:
+
+Redis-backed cache for Phase 2 scaling.
+
+Assessment
+
+✅ Partially implemented 
+✅ Architecture ready
+
+✅ Gap
+
+Current implementation seems based on:
+
+Plain Text
+IMemoryCache
+
+instead of Redis.
+
+For multi-instance deployment:
+Session, cache and rate limiting should be distributed.
+
+
+✅ Reliability
+
+Requirements:
+
+Transactional order creation
+Retries
+Timeouts
+Idempotency
+
+API:
+
+IdempotencyKey
+Payment retries
+Outbox
+Background workers
+
+Assessment: NA
+
+✅ Data Architecture Review
+
+Requirements ERD includes:
+
+User
+Product
+Cart
+Order
+Payment
+Coupon
+Wishlist
+Review
+
+Comments: As of now looks fine
+
+✅ Arch Pattern
+Followed Layers with MVC. But we can exted some of them to Hexagonal Like login
+
+✅ What is Good
+
+Major Strengths
+Excellent Decisions
+Idempotent Payments
+Atomic Inventory Updates
+Outbox Pattern
+Background Workers
+Optimistic Concurrency
+Cache Coalescing
+Audit Logging
+State-machine Based Order Processing
+Guarded SQL State Transitions
+Separation of Checkout and Payment Transactions
+
+✅ What can be improved
+
+Gaps and Recommendations
+High Priority
+
+1. API Versioning
+
+Requirement architecture expects long-term maintainability.
+
+Current roadmap mentions:
+
+/api/v1
+
+Recommended:
+/api/v1/products
+/api/v1/orders
+/api/v1/cart
+
+2. Secrets Management <Later>
+
+Current:
+
+JWT placeholder in configuration.
+
+Move to:
+
+Azure Key Vault
+AWS Secrets Manager
+Environment secrets
+
+3. Database Migration Strategy
+
+Roadmap already identifies migration work.
+
+Strongly recommend:
+
+EF Core Migrations
+CI validation
+rollback plans
+
+4. Distributed Rate Limiting: TBD
+
+5. Make payment operation idempotent.--TBD
+avoid double payment 
+CREATE UNIQUE INDEX
+ON Payment(*dempotencyKey)
+
+6. Why "No Transaction Across Gateway Call" Is Excellent
+point Slide 12: No DB transaction held during gateway call.
+Current Design:
+Transactio* 1
+------------
+Reserve Stock
+Crea*e Order
+Commit
+
+Call Gateway
+
+*ransaction 2
+------------
+Update P*yment
+Confirm Order
+Commit
+
+Benefits:
+
+✅ Short transactions
+
+✅ Better concurrency
+
+✅ Better scalability
+
+✅ Less deadlock risk
+
+7. Log propagation: Log every layer:
+Add a X*Correlation-Id
+
+Request
+   |
+Generate Correl*tionId
+   |
+Log everywhere
+   |
+Da*abase
+   |
+Background Worker
+   |
+*ayment Gateway*
+
+8. Scalability
+Current: 
+ICacheService
+      |
+ IMe*oryCache*
+ 
+

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Orders - NatureCure Store</title>
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body data-page="orders">
+  <div id="site-header"></div>
+  <div class="container section">
+    <h2>My orders</h2>
+    <div id="msg"></div>
+    <div id="list"></div>
+  </div>
+  <div id="site-footer"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    renderLayout('orders');
+    if (!Store.token) location.href = '/login.html?next=/orders.html';
+    const placed = new URLSearchParams(location.search).get('placed');
+    if (placed) showMsg(document.getElementById('msg'), 'Order #' + placed + ' placed successfully. Thank you!', true);
+
+    // UC-11 BR-04: cancellable only before Shipped.
+    const cancellable = ['PendingPayment', 'Confirmed', 'Packed'];
+
+    async function load() {
+      const orders = await api('/orders');
+      document.getElementById('list').innerHTML = orders.length ? `<div class="table-wrap"><table>
+        <tr><th>#</th><th>Date</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th></th></tr>
+        ${orders.map(o => `<tr>
+          <td>${o.id}</td><td>${new Date(o.createdAt).toLocaleDateString()}</td>
+          <td>${o.items.map(i => esc(i.productName) + ' × ' + i.quantity).join('<br>')}</td>
+          <td>${money(o.total)}</td><td>${esc(o.paymentMethod)}</td>
+          <td><span class="status ${esc(o.status)}">${esc(o.status)}</span>
+              ${o.status === 'PendingPayment' && o.pendingPaymentExpiresAt
+                ? `<br><small class="muted">Expires ${new Date(o.pendingPaymentExpiresAt).toLocaleTimeString()}</small>` : ''}
+              ${o.trackingNumber ? `<br><small class="muted">Tracking: ${esc(o.trackingNumber)}</small>` : ''}</td>
+          <td>
+            ${o.status === 'PendingPayment'
+              ? `<button class="btn small" onclick="payOrder(${o.id}, '${o.orderGuid}')">Pay now</button>` : ''}
+            ${cancellable.includes(o.status)
+              ? `<button class="btn danger small" onclick="cancelOrder(${o.id})">Cancel</button>` : ''}
+            ${o.status === 'Delivered'
+              ? `<button class="btn secondary small" onclick="reviewPrompt(${o.items[0]?.productId})">Review</button>` : ''}
+          </td>
+        </tr>`).join('')}</table></div>` : '<p class="muted">No orders yet. <a href="/products.html">Start shopping</a></p>';
+    }
+    async function cancelOrder(id) {
+      if (!confirm('Cancel this order?')) return;
+      try { await api('/orders/' + id + '/cancel', { method: 'POST' }); await load(); }
+      catch (e) { showMsg(document.getElementById('msg'), e.message); }
+    }
+    async function payOrder(id, orderGuid) {
+      try {
+        // Reuses the SAME idempotency key (the order's own guid) that
+        // checkout.html would have sent, so a retry here never double-charges.
+        await api('/orders/pay', { method: 'POST', body: { orderId: id, idempotencyKey: orderGuid } });
+        await load();
+      } catch (e) { showMsg(document.getElementById('msg'), e.message); }
+    }
+    async function reviewPrompt(productId) {
+      if (!productId) return;
+      const rating = parseInt(prompt('Rating (1-5)?') || '0');
+      if (!rating || rating < 1 || rating > 5) return;
+      const comment = prompt('Comment (optional):') || null;
+      try {
+        await api('/orders/reviews', { method: 'POST', body: { productId, rating, comment } });
+        showMsg(document.getElementById('msg'), 'Thanks for your review!', true);
+      } catch (e) { showMsg(document.getElementById('msg'), e.message); }
+    }
+    load().catch(e => showMsg(document.getElementById('msg'), e.message));
+  </script>
+</body>
+</html>
