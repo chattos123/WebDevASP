@@ -54,6 +54,7 @@
           pincode: pincode.value, paymentMethod: payment.value,
           couponCode: coupon.value || null } });
 
+          // issue: pay does not happen after 15 mins for COD
         if (payment.value === 'ONLINE') {
           // UC-09: authorize + confirm payment, using the order's own guid as
           // the idempotency key (safe to resend on double-click/retry).

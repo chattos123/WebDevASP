@@ -39,6 +39,21 @@ namespace WebApplicationTest
             builder.Services.AddSingleton<ICacheService, CacheService>();
 
             // Rate limit login, registration and password reset.
+            // issue05: The rate limiter is applied globally, but we only want it on auth endpoints.
+            // We can use a named policy and apply it to the auth endpoints.
+            /*
+             * AddFixedWindowLimiter("auth", ...) creates one shared counter for the whole policy. 
+             *It is not per user and not per IP. Every request to login, register, forgot-password 
+             *and reset-password counts against the same 10 requests per minute.
+
+            This has two bad effects:
+
+            One person can block everyone. A single client sending 10 requests a minute makes 
+            every other customer's login and registration return 429. This is a trivial denial 
+            of service on your login page.
+            It does not protect individual accounts. An attacker is not limited per IP. They only need to stay within the global limit while the real customers are the ones who get blocked.
+
+            */
             builder.Services.AddRateLimiter(options =>
             {
                 options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -61,6 +76,8 @@ namespace WebApplicationTest
                         ValidateIssuerSigningKey = true,
                         ValidIssuer = builder.Configuration["Jwt:Issuer"],
                         ValidAudience = builder.Configuration["Jwt:Audience"],
+                        // issue01: hardcode the key for now, but in production,
+                        // use a secure secret store.-in progress
                         IssuerSigningKey = new SymmetricSecurityKey(
                             Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
                     };
@@ -83,13 +100,13 @@ namespace WebApplicationTest
                 });
                 options.AddSecurityRequirement(new OpenApiSecurityRequirement
                 {
-                    {
-                        new OpenApiSecurityScheme
-                        {
-                            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
-                        },
-                        new string[] { }
-                    }
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+            },
+            new string[] { }
+        }
                 });
             });
 
@@ -119,12 +136,19 @@ namespace WebApplicationTest
                 app.UseHsts();
             }
 
+            // issue02: every exception is ending up as 500.
+            // A cancelled request is logged as an error. If the user closes the tab, an OperationCanceledException is thrown.
+            // It gets logged at Error level and answered with a 500 that nobody receives. This adds noise and false alarms.
             // Global error handling: log details, return a generic message.
+            // issue03: The response has no correlation id. You built X-Correlation-Id (it is in the logs and the response header), but the JSON
+            // body only says "An unexpected error occurred". A user cannot quote an id to support unless they inspect headers.
             app.UseExceptionHandler(errApp =>
             {
                 errApp.Run(async context =>
                 {
                     var feature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+                    //issue 01: instead of static Log, use ILogger<T> to log the exception.
+                    //This allows for better logging and dependency injection.
                     if (feature?.Error is Exception ex)
                         Log.Error(ex, "Unhandled exception for {Path}", context.Request.Path);
 

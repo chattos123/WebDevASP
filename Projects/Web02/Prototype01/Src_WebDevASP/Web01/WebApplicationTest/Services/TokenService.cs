@@ -25,7 +25,8 @@ namespace WebApplicationTest.Services
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
+            // issue: too long expiration time for a JWT token.
+            // Should be 15 minutes or less, with refresh tokens.
             var token = new JwtSecurityToken(
                 issuer: _config["Jwt:Issuer"],
                 audience: _config["Jwt:Audience"],

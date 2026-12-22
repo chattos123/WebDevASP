@@ -1,4 +1,4 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,17 +15,24 @@ namespace WebApplicationTest.Controllers
     //   Delivered -> Refunded
     [ApiController]
     [Authorize]
-    [Route("api/v1/[controller]")]
+    [Route("api/v1/[controller]")] //issue: The legacy api/[controller] alias doubles every route and is still the only one the UI calls
     [Route("api/[controller]")] // legacy unversioned alias, remove after clients migrate to /api/v1
     public class OrdersController : ControllerBase
     {
+        // issue: Statuses and payment methods are magic strings repeated across files. Use enums or constants
         private static readonly string[] ValidStatuses =
             { "PendingPayment", "Confirmed", "Packed", "Shipped", "Delivered", "Cancelled", "Refunded" };
         private static readonly string[] ValidPayments = { "COD", "ONLINE" };
         private static readonly TimeSpan PaymentWindow = TimeSpan.FromMinutes(15);
+        // issue: ax (5% flat) and shipping (free) are hard-coded. Move them to configuration
         private const decimal TaxRate = 0.05m; // 5% simplified tax for demo purposes
         private const decimal ShippingFlat = 0m; // free shipping for demo purposes
 
+        // issue: The OrderController API depends directly upon the concrete AppDbContext and PaymentGatewayService. This makes it hard to unit test the controller in isolation.
+        // Use interfaces and dependency injection to allow mocking these dependencies in tests.
+        // Before:  Controller ──► AppDbContext, PaymentGatewayService
+        // After:   Controller ──► IOrderService ──► AppDbContext, IPaymentGateway
+        // improvoment in testability, maintainability and robustness
         private readonly AppDbContext _db;
         private readonly PaymentGatewayService _gateway;
         public OrdersController(AppDbContext db, PaymentGatewayService gateway)
@@ -33,7 +40,7 @@ namespace WebApplicationTest.Controllers
             _db = db;
             _gateway = gateway;
         }
-
+        // issue: The ! only silences the compiler. If the claim is missing, FindFirstValue returns null and int.Parse(null) throws an ArgumentNullException. If the value is not a number, it throws a FormatException. Either one reaches the global handler and the client gets a 500, when the correct answer is 401.
         private int UserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
         // ---------------------------------------------------------------
@@ -45,15 +52,20 @@ namespace WebApplicationTest.Controllers
         [HttpPost("checkout")]
         public async Task<IActionResult> Checkout([FromBody] CheckoutRequest req)
         {
+            // issue: Only checks for blank values. There is no format or length check on phone or pincode.
             if (string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.Phone) ||
                 string.IsNullOrWhiteSpace(req.Address) || string.IsNullOrWhiteSpace(req.Pincode))
                 return BadRequest(new { message = "Name, phone, address and pincode are required." });
 
+            
             var payment = (req.PaymentMethod ?? "COD").ToUpperInvariant();
+
             if (!ValidPayments.Contains(payment))
                 return BadRequest(new { message = "Invalid payment method." });
 
+            // issue: use private function and divide the large function. One method does validation, cart loading, pricing, coupons, stock, order creation and outbox.
             // Cart must not be empty.
+
             var cart = await _db.CartItems.Where(c => c.UserId == UserId)
                 .Include(c => c.Product).ToListAsync();
             if (cart.Count == 0) return BadRequest(new { message = "Your cart is empty." });
@@ -65,8 +77,11 @@ namespace WebApplicationTest.Controllers
             decimal subtotal = cart.Sum(c => c.Product!.Price * c.Quantity);
             decimal discount = 0;
             Coupon? coupon = null;
+
             if (!string.IsNullOrWhiteSpace(req.CouponCode))
             {
+                // issue: in the CreateCoupon coupons are always stored in uppervalue if the admin gives lower event
+                // so lower value coupon code can give problem here
                 coupon = await _db.Coupons.FirstOrDefaultAsync(c => c.Code == req.CouponCode && c.IsActive);
                 if (coupon == null || coupon.ValidFrom > DateTime.UtcNow || coupon.ValidTo < DateTime.UtcNow)
                 {
@@ -87,6 +102,15 @@ namespace WebApplicationTest.Controllers
             var total = subtotal - discount + tax + ShippingFlat;
 
             await using var tx = await _db.Database.BeginTransactionAsync();
+            // issuer: every order is created with
+            /* Status = "PendingPayment",
+                PendingPaymentExpiresAt = DateTime.UtcNow.Add(PaymentWindow)   // 15 minutes
+             So after 15 mins
+            The flow then splits by payment method:
+
+            ONLINE: checkout.html calls /orders/pay right after checkout, and Pay moves the order to Confirmed and clears the expiry.
+            COD: checkout.html only calls /orders/pay when the method is ONLINE, so nothing ever moves a COD order out of PendingPayment.
+             */
             try
             {
                 var order = new Order
@@ -108,6 +132,7 @@ namespace WebApplicationTest.Controllers
                     PendingPaymentExpiresAt = DateTime.UtcNow.Add(PaymentWindow)
                 };
 
+                // issue: too much business logic in the boundary class. 
                 foreach (var c in cart)
                 {
                     var p = c.Product!;
@@ -148,8 +173,15 @@ namespace WebApplicationTest.Controllers
                     });
                 }
 
+                // issue: Order.Id is an auto-increment column.The database assigns it during SaveChangesAsync
+                // order id is 0 here
                 _db.Orders.Add(order);
                 _db.CartItems.RemoveRange(cart);
+
+                // order is is still 0 here
+                /*** CouponRedemptions.OrderId is 0 for every redemption. In your shop.db, both rows have OrderId = 0. 
+                 *** You cannot tell which order used a coupon, and you cannot release a coupon when 
+                 *** that order is cancelled (the fix for ORD-10 needs this link).*/
 
                 if (coupon != null)
                     _db.CouponRedemptions.Add(new CouponRedemption { CouponId = coupon.Id, UserId = UserId, OrderId = order.Id });
@@ -161,6 +193,7 @@ namespace WebApplicationTest.Controllers
                     Payload = $"{{\"orderId\":{order.Id},\"guid\":\"{order.OrderGuid}\"}}"
                 });
 
+                // db assigns order id  = n (say)
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
 

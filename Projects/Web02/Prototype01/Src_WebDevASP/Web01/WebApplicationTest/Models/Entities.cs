@@ -72,6 +72,7 @@ namespace WebApplicationTest.Models
         public Category? Category { get; set; }
 
         // Version number, bumped on every write, to detect conflicting edits.
+        // soumyajit: need to understand how to use this version number for concurrency control.
         public int Version { get; set; } = 0;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

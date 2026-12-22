@@ -37,6 +37,13 @@ namespace WebApplicationTest.Controllers
             // Only cache the common "no filter text" browsing paths — free-text
             // search results are not cached (low hit-rate, high cardinality).
             var cacheable = string.IsNullOrWhiteSpace(q);
+            //issue : Unlimited cache entries. Anyone can request ?sort=a1, ?sort=a2, ?page=1…100000, ?
+            // minPrice=0.01, 0.02 and so on. Each unique combination is a miss, runs a database query,
+            // and is stored for 5 minutes. AddMemoryCache() has no size limit, and CacheService also
+            // records every key in a HashSet that only shrinks on explicit removal.
+            // A simple loop can push memory up until the app slows or crashes.
+            // Normalise and validate the inputs first, then build the key from the cleaned values.
+            // For example, clamp minPrice and maxPrice to a reasonable range, and round to 2 decimal places.
             var cacheKey = $"products:list:{categoryId}:{minPrice}:{maxPrice}:{sort}:{page}:{pageSize}";
 
             Task<object> Fetch() => FetchListAsync(q, categoryId, minPrice, maxPrice, sort, page, pageSize);
@@ -161,6 +168,7 @@ namespace WebApplicationTest.Controllers
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] ProductUpsert req)
         {
+            // issue
             var error = Validate(req);
             if (error != null) return BadRequest(new { message = error });
             var p = await _db.Products.FindAsync(id);
@@ -172,7 +180,10 @@ namespace WebApplicationTest.Controllers
 
             p.Sku = req.Sku.Trim();
             p.Name = req.Name.Trim();
+            // issue: Apply(p, req) writes p.Stock = r.Stock from the form the admin loaded earlier.
+            // Any sales since then are erased, which can cause overselling.
             Apply(p, req);
+            // issue: understand version number usage. The Version property is incremented here, but not checked against the request.
             p.Version++;
             p.UpdatedAt = DateTime.UtcNow;
             _db.AuditLogs.Add(new AuditLog { Action = "Product.Updated", Details = $"Id={id}" });

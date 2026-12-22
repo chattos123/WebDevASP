@@ -23,6 +23,11 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
+# SQLLite files
+#*.db
+*.db-shm
+*.db-wal
+
 # .NET Core
 project.lock.json
 project.fragment.lock.json
